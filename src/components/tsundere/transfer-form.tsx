@@ -83,6 +83,8 @@ export function TransferForm({ onTriggerDialogue }: TransferFormProps) {
 
   const lastCheckedChain = useRef<number | null>(null)
 
+  const pendingTimerRef = useRef<NodeJS.Timeout | null>(null)
+
   useEffect(() => {
     if (balance && chainId) {
       if (lastCheckedChain.current !== chainId) {
@@ -131,20 +133,27 @@ export function TransferForm({ onTriggerDialogue }: TransferFormProps) {
   const handleAmountChange = (val: string) => {
     setAmount(val)
 
-    if (!val || Number(val) === 0) {
+    if (!val) {
       onTriggerDialogue(tsundereDialogues.amountEmpty())
       return
     }
 
     try {
-      const valueAsWei = parseEther(val)
+      const value = parseEther(val)
+
+      if (value <= BigInt(0)) {
+        onTriggerDialogue(tsundereDialogues.amountInvalid())
+        return
+      }
+
       if (!balance) return
 
-      if (valueAsWei > balance.value) {
+      if (value > balance.value) {
         onTriggerDialogue(tsundereDialogues.amountTooHigh())
-      } else {
-        onTriggerDialogue(tsundereDialogues.amountValid())
+        return
       }
+
+      onTriggerDialogue(tsundereDialogues.amountValid())
     } catch {
       onTriggerDialogue(tsundereDialogues.amountInvalid())
     }
@@ -192,6 +201,75 @@ export function TransferForm({ onTriggerDialogue }: TransferFormProps) {
     }
   }
 
+  const clearPendingTimer = () => {
+    if (!pendingTimerRef.current) return
+
+    clearTimeout(pendingTimerRef.current)
+    pendingTimerRef.current = null
+  }
+
+  const startPendingTimer = () => {
+    clearPendingTimer()
+
+    pendingTimerRef.current = setTimeout(() => {
+      onTriggerDialogue(tsundereDialogues.transactionPendingLong())
+    }, 15000)
+  }
+
+  const isRejectedError = (error: any) => {
+    const code = error?.cause?.code ?? error?.code
+
+    const message = String(
+      error?.shortMessage ??
+      error?.message ??
+      ""
+    ).toLowerCase()
+
+    return (
+      code === 4001 ||
+      code === "ACTION_REJECTED" ||
+      message.includes("user rejected") ||
+      message.includes("user denied") ||
+      message.includes("rejected the request")
+    )
+  }
+
+  const isInsufficientGasError = (error: any) => {
+    const message = String(
+      error?.shortMessage ??
+      error?.message ??
+      ""
+    ).toLowerCase()
+
+    return (
+      message.includes("insufficient funds") ||
+      message.includes("intrinsic gas") ||
+      message.includes("gas required") ||
+      message.includes("out of gas") ||
+      message.includes("gas fee") ||
+      message.includes("insufficient balance")
+    )
+  }
+
+  const handleTransactionError = (error: any) => {
+    if (isRejectedError(error)) {
+      onTriggerDialogue(tsundereDialogues.failUserRejected())
+      toast.info("Transaksi dibatalkan.")
+      return
+    }
+
+    if (isInsufficientGasError(error)) {
+      onTriggerDialogue(tsundereDialogues.failInsufficientGas())
+      toast.error("Gas fee tidak mencukupi.")
+      console.error(error)
+      return
+    }
+
+    onTriggerDialogue(tsundereDialogues.sendFail())
+    toast.error("Transaksi gagal.")
+    console.error(error)
+  }
+
   const handleSend = async () => {
     if (!recipient || !amount) {
       toast.error("Isi kedua kolom.")
@@ -199,52 +277,86 @@ export function TransferForm({ onTriggerDialogue }: TransferFormProps) {
       return
     }
 
+    let value: bigint
+
+    try {
+      value = parseEther(amount)
+    } catch {
+      toast.error("Nominal tidak valid.")
+      onTriggerDialogue(tsundereDialogues.amountInvalid())
+      return
+    }
+
+    if (!balance) {
+      toast.error("Saldo belum dimuat.")
+      return
+    }
+
+    if (value <= BigInt(0)) {
+      toast.error("Nominal harus lebih dari 0.")
+      onTriggerDialogue(tsundereDialogues.amountInvalid())
+      return
+    }
+
+    if (value > balance.value) {
+      toast.error("Saldo tidak mencukupi.")
+      onTriggerDialogue(tsundereDialogues.amountTooHigh())
+      return
+    }
+
     try {
       onTriggerDialogue(tsundereDialogues.sendStart())
+      startPendingTimer()
 
       const finalToAddress = resolvedEnsAddress || recipient
 
       if (!isAddress(finalToAddress)) {
+        clearPendingTimer()
+
         onTriggerDialogue(tsundereDialogues.invalidResolve())
         toast.error("Alamat penerima gagal divalidasi.")
         return
       }
 
       if (chainId !== targetChainId) {
-        const nextChain = supportedChains.find((chain) => chain.id === targetChainId)
+        const nextChain = supportedChains.find(
+          (chain) => chain.id === targetChainId
+        )
+
         if (nextChain) {
           onTriggerDialogue(tsundereDialogues.chainChange(nextChain.name))
-          await switchChainAsync?.({ chainId: targetChainId })
+
+          await switchChainAsync?.({
+            chainId: targetChainId,
+          })
         }
       }
 
       const hash = await sendTransactionAsync({
         to: finalToAddress as `0x${string}`,
-        value: parseEther(amount),
+        value,
       })
 
-      onTriggerDialogue(tsundereDialogues.sendSuccess(hash))
-      
-      const explorerUrl = currentChain?.blockExplorers?.default?.url
+      clearPendingTimer()
 
-      if (explorerUrl) {
-        toast.success("Transaksi berhasil dikirim.", {
-          duration: Infinity,
+      onTriggerDialogue(tsundereDialogues.sendSuccess(hash))
+
+      const explorerUrl =
+        currentChain?.blockExplorers?.default?.url
+
+      toast.success("Transaksi berhasil dikirim.", {
+        duration: Infinity,
+        ...(explorerUrl && {
           action: {
             label: "Cek Explorer",
-            onClick: () => window.open(`${explorerUrl}/tx/${hash}`, "_blank"),
+            onClick: () =>
+              window.open(`${explorerUrl}/tx/${hash}`, "_blank"),
           },
-        })
-      } else {
-        toast.success("Transaksi berhasil dikirim.", {
-          duration: Infinity,
-        })
-      }
-
-    } catch (error) {
-      onTriggerDialogue(tsundereDialogues.sendFail())
-      toast.error("Transaksi gagal atau dibatalkan.")
-      console.error(error)
+        }),
+      })
+    } catch (error: any) {
+      clearPendingTimer()
+      handleTransactionError(error)
     }
   }
 
@@ -273,6 +385,12 @@ export function TransferForm({ onTriggerDialogue }: TransferFormProps) {
       onTriggerDialogue(tsundereDialogues.percentage75())
     }
   }
+
+  useEffect(() => {
+    return () => {
+      clearPendingTimer()
+    }
+  }, [])
 
   return (
     <div className="w-full space-y-4">

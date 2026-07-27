@@ -42,7 +42,9 @@ export const config = createConfig({
     [arbitrum.id]: http(),
     [base.id]: http(),
     [sepolia.id]: http(),
-    [polygonAmoy.id]: http(),
+    [polygonAmoy.id]: http(
+      "https://polygon-amoy-bor-rpc.publicnode.com"
+    ),
     [baseSepolia.id]: http(),
   },
 })
