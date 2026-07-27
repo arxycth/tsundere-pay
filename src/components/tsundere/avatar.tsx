@@ -29,10 +29,13 @@ export function TsundereAvatar({ emotion, dialogue, onPoke }: AvatarProps) {
     }
   }
 
-  const handleAvatarClick = () => {
-    // Jika props onPoke di-passing, gunakan itu untuk mengubah state di parent (Terminal)
+const handleAvatarClick = () => {
     if (onPoke) {
-      onPoke("Embarrassed", tsundereDialogues.avatarClick())
+      // 1. Ekstrak objek kembaliannya
+      const { text, emotion } = tsundereDialogues.avatarClick()
+      
+      // 2. Passing emosi yang terpilih secara dinamis (bisa Embarrassed, Angry, dll) dan teksnya
+      onPoke(emotion, text)
     }
   }
 

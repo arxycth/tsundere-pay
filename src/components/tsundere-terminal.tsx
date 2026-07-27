@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState, useRef } from "react"
+import { useEffect, useMemo, useState, useRef, useCallback } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { useAccount, useConnectors } from "wagmi"
 import { useTheme } from "next-themes"
@@ -13,6 +13,9 @@ import { TransferForm } from "./tsundere/transfer-form"
 import { TsundereEmotion } from "./tsundere/types"
 import { tsundereDialogues } from "./tsundere/dialogues"
 
+// --- 1. IMPORT HOOK AUDIO ---
+import { useTsundereVoice } from "@/hooks/use-tsundere-voice" // Sesuaikan path jika berbeda
+
 export function TsundereTerminal() {
   const { isConnected, address, chain } = useAccount()
   const connectors = useConnectors()
@@ -21,16 +24,25 @@ export function TsundereTerminal() {
   const isInitialThemeRender = useRef(true)
 
   const [isMounted, setIsMounted] = useState(false)
-
   const [isWalletScanDone, setIsWalletScanDone] = useState(false)
 
   const [emotion, setEmotion] = useState<TsundereEmotion>("Neutral")
   const [dialogue, setDialogue] = useState("Memeriksa status...")
 
+  // --- 2. INISIALISASI AUDIO HOOK ---
+  const { playVoice } = useTsundereVoice()
+
+  // --- 3. HELPER UNTUK SINKRONISASI UI & AUDIO ---
+  // Gunakan useCallback agar aman dimasukkan ke dalam dependency array anak (jika perlu)
+  const triggerDialogue = useCallback((entry: { text: string; emotion: TsundereEmotion; audioFile?: string }) => {
+    setEmotion(entry.emotion)
+    setDialogue(entry.text)
+    playVoice(entry.emotion, entry.audioFile)
+  }, [playVoice])
+
   // Menandai bahwa komponen sudah di-render secara client-side
   useEffect(() => {
     setIsMounted(true)
-    // Beri waktu 500ms agar Wagmi selesai mencari ekstensi dompet di browser
     const scanTimer = setTimeout(() => {
       setIsWalletScanDone(true)
     }, 500)
@@ -38,7 +50,6 @@ export function TsundereTerminal() {
     return () => clearTimeout(scanTimer)
   }, [])
 
-  // Mendeteksi jika pengguna tidak punya ekstensi Web3 sama sekali
   const hasNoWallets = useMemo(() => {
     const valid = connectors.filter(
       (c) => c.name.toLowerCase() !== "injected" && c.id !== "injected"
@@ -53,26 +64,20 @@ export function TsundereTerminal() {
     if (!isMounted) return
 
     if (isConnected) {
-      setEmotion("Happy")
-      setDialogue(tsundereDialogues.idleConnected())
+      triggerDialogue(tsundereDialogues.idleConnected())
     } else {
-      // TAHAN! Jangan ambil keputusan 'No Wallet' sebelum scanning selesai
       if (!isWalletScanDone) {
         setEmotion("Neutral")
         setDialogue("Mencari dompet...")
         return
       }
 
-      // Jika 500ms berlalu dan wallet benar-benar tidak ada, baru marah!
       if (hasNoWallets) {
-        setEmotion("Angry")
-        setDialogue(tsundereDialogues.noWallet())
+        triggerDialogue(tsundereDialogues.noWallet())
       } else {
-        setEmotion("Sad")
-        setDialogue(tsundereDialogues.idleDisconnected())
+        triggerDialogue(tsundereDialogues.idleDisconnected())
       }
     }
-    // Tambahkan isWalletScanDone ke dalam array dependency
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConnected, hasNoWallets, isMounted, isWalletScanDone])
 
@@ -82,7 +87,6 @@ export function TsundereTerminal() {
   useEffect(() => {
     if (!isMounted) return
 
-    // Abaikan perubahan tema saat web pertama kali dibuka
     if (isInitialThemeRender.current) {
       isInitialThemeRender.current = false
       return
@@ -91,11 +95,9 @@ export function TsundereTerminal() {
     const currentTheme = theme === 'system' ? systemTheme : theme
 
     if (currentTheme === 'light') {
-      setEmotion("Angry")
-      setDialogue(tsundereDialogues.themeLight())
+      triggerDialogue(tsundereDialogues.themeLight())
     } else if (currentTheme === 'dark') {
-      setEmotion("Surprised")
-      setDialogue(tsundereDialogues.themeDark())
+      triggerDialogue(tsundereDialogues.themeDark())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme, systemTheme, isMounted])
@@ -113,8 +115,8 @@ export function TsundereTerminal() {
     navigator.clipboard.writeText(address)
     toast.success("Alamat dompet disalin!")
     
-    setEmotion("Smug") 
-    setDialogue(tsundereDialogues.copyAddress())
+    // Gunakan helper di sini
+    triggerDialogue(tsundereDialogues.copyAddress())
   }
 
   // ==========================================
@@ -138,9 +140,7 @@ export function TsundereTerminal() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
             Wallet Assistant
-            {/* TsunderePay */}
           </p>
-          {/* <h2 className="text-lg font-bold">Wallet Assistant</h2> */}
         </div>
 
         <span
@@ -181,9 +181,9 @@ export function TsundereTerminal() {
           <TsundereAvatar 
             emotion={emotion} 
             dialogue={dialogue} 
+            // Gunakan helper di onPoke
             onPoke={(newEmotion, newDialogue) => {
-              setEmotion(newEmotion)
-              setDialogue(newDialogue)
+              triggerDialogue({ emotion: newEmotion, text: newDialogue })
             }}
           />
         </div>
@@ -191,14 +191,15 @@ export function TsundereTerminal() {
         <div className="min-w-0">
           <AnimatePresence mode="wait">
             {!isConnected ? (
-              <motion.div
+<motion.div
                 key="connect"
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
                 transition={{ duration: 0.2 }}
               >
-                <ConnectScreen setEmotion={setEmotion} setDialogue={setDialogue} />
+                {/* UBAH BAGIAN INI */}
+                <ConnectScreen onTriggerDialogue={triggerDialogue} />
               </motion.div>
             ) : (
               <motion.div
@@ -208,7 +209,8 @@ export function TsundereTerminal() {
                 exit={{ opacity: 0, y: -12 }}
                 transition={{ duration: 0.2 }}
               >
-                <TransferForm setEmotion={setEmotion} setDialogue={setDialogue} />
+                {/* UBAH BAGIAN INI JUGA */}
+                <TransferForm onTriggerDialogue={triggerDialogue} />
               </motion.div>
             )}
           </AnimatePresence>

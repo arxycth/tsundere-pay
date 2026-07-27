@@ -7,12 +7,12 @@ import { AlertCircle } from "lucide-react"
 import { TsundereEmotion } from "./types"
 import { tsundereDialogues } from "./dialogues"
 
+// --- 1. UBAH INTERFACE PROPS ---
 interface ConnectScreenProps {
-  setEmotion: (emotion: TsundereEmotion) => void
-  setDialogue: (dialogue: string) => void
+  onTriggerDialogue: (entry: { text: string; emotion: TsundereEmotion; audioFile?: string }) => void
 }
 
-export function ConnectScreen({ setEmotion, setDialogue }: ConnectScreenProps) {
+export function ConnectScreen({ onTriggerDialogue }: ConnectScreenProps) {
   const { connectors, connectAsync, isPending } = useConnect()
   const [selectedConnectorId, setSelectedConnectorId] = useState("")
 
@@ -40,8 +40,8 @@ export function ConnectScreen({ setEmotion, setDialogue }: ConnectScreenProps) {
 
     const nextConnector = displayConnectors.find((c) => c.uid === newId)
     if (nextConnector) {
-      setEmotion("Smug")
-      setDialogue(tsundereDialogues.walletChange(nextConnector.name))
+      // --- 2. GUNAKAN HELPER ---
+      onTriggerDialogue(tsundereDialogues.walletChange(nextConnector.name))
     }
   }
 
@@ -52,16 +52,16 @@ export function ConnectScreen({ setEmotion, setDialogue }: ConnectScreenProps) {
     if (!selectedConnector) return
 
     try {
-      setEmotion("Embarrassed")
-      setDialogue(tsundereDialogues.connectPrompt())
+      // --- 3. GUNAKAN HELPER UNTUK PROMPT ---
+      onTriggerDialogue(tsundereDialogues.connectPrompt())
 
       await connectAsync({ connector: selectedConnector })
 
-      setEmotion("Happy")
-      setDialogue(tsundereDialogues.connectSuccess())
+      // --- 4. GUNAKAN HELPER JIKA SUKSES ---
+      onTriggerDialogue(tsundereDialogues.connectSuccess())
     } catch {
-      setEmotion("Angry")
-      setDialogue(tsundereDialogues.connectError())
+      // --- 5. GUNAKAN HELPER JIKA GAGAL/REJECT ---
+      onTriggerDialogue(tsundereDialogues.connectError())
     }
   }
 
@@ -101,7 +101,7 @@ export function ConnectScreen({ setEmotion, setDialogue }: ConnectScreenProps) {
           <div className="space-y-2">
             <select
               value={selectedConnectorId}
-              onChange={handleConnectorChange} // Gunakan handler baru di sini
+              onChange={handleConnectorChange} 
               className="h-11 w-full rounded-xl border bg-background px-3 text-sm outline-none transition focus:ring-2 focus:ring-primary/30"
             >
               {displayConnectors.map((connector) => (

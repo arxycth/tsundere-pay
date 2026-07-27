@@ -7,10 +7,10 @@ import {
   useDisconnect,
   useSendTransaction,
   useSwitchChain,
-  useEnsAddress, // <-- Tambahkan ini
+  useEnsAddress,
 } from "wagmi"
-import { mainnet } from "wagmi/chains" // <-- Tambahkan ini
-import { parseEther, formatUnits, isAddress } from "viem"
+import { mainnet } from "wagmi/chains"
+import { parseEther, formatUnits, isAddress, formatEther } from "viem"
 import { toast } from "sonner"
 import { supportedChains } from "@/config/wagmi"
 
@@ -21,14 +21,10 @@ import { NativeBalancesPanel } from "./native-balances"
 import { tsundereDialogues } from "./dialogues"
 
 interface TransferFormProps {
-  setEmotion: (emotion: TsundereEmotion) => void
-  setDialogue: (dialogue: string) => void
+  onTriggerDialogue: (entry: { text: string; emotion: TsundereEmotion; audioFile?: string }) => void
 }
 
-export function TransferForm({
-  setEmotion,
-  setDialogue,
-}: TransferFormProps) {
+export function TransferForm({ onTriggerDialogue }: TransferFormProps) {
   const { address, chainId } = useAccount()
   const { data: balance } = useBalance({ address })
   const { mutate: disconnectWallet } = useDisconnect()
@@ -41,11 +37,9 @@ export function TransferForm({
     chainId ?? supportedChains[0].id
   )
 
-  // FITUR BARU: Auto-Resolve ENS Name
-  // Wagmi akan otomatis memanggil API jika string berakhiran .eth
   const { data: resolvedEnsAddress, isLoading: isEnsResolving } = useEnsAddress({
     name: recipient.endsWith(".eth") ? recipient : undefined,
-    chainId: mainnet.id, // ENS selalu merujuk ke Mainnet
+    chainId: mainnet.id,
   })
 
   useEffect(() => {
@@ -58,35 +52,31 @@ export function TransferForm({
   }, [balance])
 
   // ==========================================
-  // FITUR BARU 1: IDLE TRACKER (AFK DETECTION)
+  // IDLE TRACKER (AFK DETECTION)
   // ==========================================
   useEffect(() => {
     let timeout: NodeJS.Timeout
 
     const resetIdleTimer = () => {
       clearTimeout(timeout)
-      // Jika tidak ada aktivitas selama 20 detik, karakter akan marah
       timeout = setTimeout(() => {
-        setEmotion("Annoyed")
-        setDialogue(tsundereDialogues.idleTimeout())
+        onTriggerDialogue(tsundereDialogues.idleTimeout())
       }, 20000) 
     }
 
-    // Pasang sensor aktivitas di seluruh layar
     window.addEventListener("mousemove", resetIdleTimer)
     window.addEventListener("keydown", resetIdleTimer)
     window.addEventListener("click", resetIdleTimer)
 
-    resetIdleTimer() // Mulai penghitung waktu saat komponen dirender perdana
+    resetIdleTimer()
 
-    // Bersihkan sensor saat komponen ditutup agar tidak membebani memori
     return () => {
       clearTimeout(timeout)
       window.removeEventListener("mousemove", resetIdleTimer)
       window.removeEventListener("keydown", resetIdleTimer)
       window.removeEventListener("click", resetIdleTimer)
     }
-  }, [setEmotion, setDialogue])
+  }, [onTriggerDialogue])
 
   const currentChain = supportedChains.find((chain) => chain.id === targetChainId)
   const activeChain = supportedChains.find((chain) => chain.id === chainId)
@@ -94,25 +84,21 @@ export function TransferForm({
   const lastCheckedChain = useRef<number | null>(null)
 
   useEffect(() => {
-    // Pastikan data balance dan chainId sudah ter-load dengan benar
     if (balance && chainId) {
-      // Hanya ledek pengguna 1 kali setiap kali mereka masuk ke jaringan baru
       if (lastCheckedChain.current !== chainId) {
-        lastCheckedChain.current = chainId // Catat jaringan yang sudah dicek
+        lastCheckedChain.current = chainId 
         
         if (balance.value === BigInt(0)) {
-          setEmotion("Smug") // Mengejek karena miskin
-          setDialogue(tsundereDialogues.poorBalance())
+          onTriggerDialogue(tsundereDialogues.poorBalance())
         }
       }
     }
-  }, [balance, chainId, setEmotion, setDialogue])
+  }, [balance, chainId, onTriggerDialogue])
 
   const handleRecipientChange = (val: string) => {
     setRecipient(val)
     if (!val) {
-      setEmotion("Neutral")
-      setDialogue("Siapa penerimanya? Kok dihapus?")
+      onTriggerDialogue(tsundereDialogues.recipientEmpty())
       return
     }
 
@@ -120,34 +106,25 @@ export function TransferForm({
     const myAddress = address?.toLowerCase()
     const VITALIK_ADDRESS = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045"
 
-    // 1. Cek Easter Egg Vitalik Buterin (baik alamat 0x maupun nama .eth)
     if (inputLower === VITALIK_ADDRESS || inputLower === "vitalik.eth") {
-      setEmotion("Surprised")
-      setDialogue(tsundereDialogues.vitalikEasterEgg())
-      return // Langsung stop logika di sini
+      onTriggerDialogue(tsundereDialogues.vitalikEasterEgg())
+      return
     }
 
-    // 2. Cek apakah pengguna mengetik nama domain ENS lain (berakhiran .eth)
     if (inputLower.endsWith(".eth")) {
-      setEmotion("Smug")
-      setDialogue("Oh, pakai ENS ya? Pamer nama .eth nih ceritanya?")
-      return // Stop logika (karena isAddress pasti gagal baca .eth)
+      onTriggerDialogue(tsundereDialogues.ensDetected())
+      return
     }
 
-    // 3. Validasi standar Address 0x
     if (isAddress(val)) {
       if (myAddress && inputLower === myAddress) {
-        setEmotion("Smug") 
-        setDialogue(tsundereDialogues.selfTransfer())
+        onTriggerDialogue(tsundereDialogues.selfTransfer())
       } else {
-        setEmotion("Smug")
-        setDialogue(tsundereDialogues.addressValid())
+        onTriggerDialogue(tsundereDialogues.addressValid())
       }
     } 
-    // 4. Jika panjang sudah > 10 dan BUKAN .eth (Berarti alamat 0x yang ngawur)
     else if (val.length > 10) {
-      setEmotion("Annoyed")
-      setDialogue(tsundereDialogues.addressInvalid())
+      onTriggerDialogue(tsundereDialogues.addressInvalid())
     }
   }
 
@@ -155,8 +132,7 @@ export function TransferForm({
     setAmount(val)
 
     if (!val || Number(val) === 0) {
-      setEmotion("Neutral")
-      setDialogue(tsundereDialogues.amountEmpty())
+      onTriggerDialogue(tsundereDialogues.amountEmpty())
       return
     }
 
@@ -165,53 +141,39 @@ export function TransferForm({
       if (!balance) return
 
       if (valueAsWei > balance.value) {
-        setEmotion("Angry")
-        setDialogue(tsundereDialogues.amountTooHigh())
+        onTriggerDialogue(tsundereDialogues.amountTooHigh())
       } else {
-        setEmotion("Embarrassed")
-        setDialogue(tsundereDialogues.amountValid())
+        onTriggerDialogue(tsundereDialogues.amountValid())
       }
     } catch {
-      setEmotion("Annoyed")
-      setDialogue(tsundereDialogues.amountInvalid())
+      onTriggerDialogue(tsundereDialogues.amountInvalid())
     }
   }
 
-  // ==========================================
-  // FITUR BARU 2: MAX BALANCE CLICK
-  // ==========================================
   const handleMaxBalance = () => {
     if (!balance || Number(formattedBalance) === 0) {
-      setEmotion("Annoyed")
-      setDialogue("Saldomu kan kosong! Mau pencet maksimal dari mana?!")
+      onTriggerDialogue(tsundereDialogues.percentageEmpty())
       return
     }
     
-    // Set nominal persis sama dengan saldo maksimal pengguna
     setAmount(formattedBalance)
-    
-    // Ganti ekspresi ke kaget dan panggil dialog max balance
-    setEmotion("Surprised")
-    setDialogue(tsundereDialogues.maxBalance())
+    onTriggerDialogue(tsundereDialogues.maxBalance())
   }
 
   const handleAddressFocus = () => {
     if (!recipient) {
-      setEmotion("Playful")
-      setDialogue(tsundereDialogues.addressFocus())
+      onTriggerDialogue(tsundereDialogues.addressFocus())
     }
   }
 
   const handleAmountFocus = () => {
     if (!amount) {
-      setEmotion("Neutral")
-      setDialogue(tsundereDialogues.amountFocus())
+      onTriggerDialogue(tsundereDialogues.amountFocus())
     }
   }
 
   const handleDisconnectHover = () => {
-    setEmotion("Surprised")
-    setDialogue(tsundereDialogues.disconnectHover())
+    onTriggerDialogue(tsundereDialogues.disconnectHover())
   }
 
   const handleChainChange = async (nextChainId: number) => {
@@ -219,15 +181,13 @@ export function TransferForm({
     const nextChain = supportedChains.find((chain) => chain.id === nextChainId)
     if (!nextChain) return
 
-    setEmotion("Neutral")
-    setDialogue(tsundereDialogues.chainChange(nextChain.name))
+    onTriggerDialogue(tsundereDialogues.chainChange(nextChain.name))
 
     if (chainId !== nextChainId) {
       try {
         await switchChainAsync?.({ chainId: nextChainId })
       } catch {
-        setEmotion("Angry")
-        setDialogue("Switch gagal. Periksa wallet-mu.")
+        onTriggerDialogue(tsundereDialogues.switchFail())
       }
     }
   }
@@ -235,20 +195,17 @@ export function TransferForm({
   const handleSend = async () => {
     if (!recipient || !amount) {
       toast.error("Isi kedua kolom.")
-      setEmotion("Angry")
-      setDialogue("Kolomnya masih kosong, baka!")
+      onTriggerDialogue(tsundereDialogues.formEmpty())
       return
     }
 
     try {
-      setEmotion("processing")
-      setDialogue(tsundereDialogues.sendStart())
+      onTriggerDialogue(tsundereDialogues.sendStart())
 
       const finalToAddress = resolvedEnsAddress || recipient
 
       if (!isAddress(finalToAddress)) {
-        setEmotion("Annoyed")
-        setDialogue("Alamat tidak valid atau nama ENS tidak ditemukan!")
+        onTriggerDialogue(tsundereDialogues.invalidResolve())
         toast.error("Alamat penerima gagal divalidasi.")
         return
       }
@@ -256,30 +213,23 @@ export function TransferForm({
       if (chainId !== targetChainId) {
         const nextChain = supportedChains.find((chain) => chain.id === targetChainId)
         if (nextChain) {
-          setEmotion("Neutral")
-          setDialogue(tsundereDialogues.chainChange(nextChain.name))
+          onTriggerDialogue(tsundereDialogues.chainChange(nextChain.name))
           await switchChainAsync?.({ chainId: targetChainId })
         }
       }
 
-      // Eksekusi transaksi
       const hash = await sendTransactionAsync({
         to: finalToAddress as `0x${string}`,
         value: parseEther(amount),
       })
 
-      setEmotion("success")
-      setDialogue(tsundereDialogues.sendSuccess(hash))
+      onTriggerDialogue(tsundereDialogues.sendSuccess(hash))
       
-      // ==========================================
-      // FITUR BARU: AUTO-GENERATE EXPLORER LINK
-      // ==========================================
-      // Ambil URL block explorer bawaan dari chain yang sedang aktif
       const explorerUrl = currentChain?.blockExplorers?.default?.url
 
       if (explorerUrl) {
         toast.success("Transaksi berhasil dikirim.", {
-          duration: Infinity, // Toast tidak akan hilang otomatis
+          duration: Infinity,
           action: {
             label: "Cek Explorer",
             onClick: () => window.open(`${explorerUrl}/tx/${hash}`, "_blank"),
@@ -292,10 +242,35 @@ export function TransferForm({
       }
 
     } catch (error) {
-      setEmotion("Angry")
-      setDialogue(tsundereDialogues.sendFail())
+      onTriggerDialogue(tsundereDialogues.sendFail())
       toast.error("Transaksi gagal atau dibatalkan.")
       console.error(error)
+    }
+  }
+
+  const handlePercentageClick = (percentage: number) => {
+    if (!balance || balance.value === BigInt(0)) {
+      toast.error("Saldo kosong!")
+      onTriggerDialogue(tsundereDialogues.percentageEmpty())
+      return
+    }
+
+    if (percentage === 100) {
+      handleMaxBalance()
+      return
+    }
+
+    const calculatedValue = (balance.value * BigInt(percentage)) / BigInt(100)
+    const formatted = formatEther(calculatedValue)
+    
+    setAmount(Number(formatted).toString())
+
+    if (percentage === 25) {
+      onTriggerDialogue(tsundereDialogues.percentage25())
+    } else if (percentage === 50) {
+      onTriggerDialogue(tsundereDialogues.percentage50())
+    } else if (percentage === 75) {
+      onTriggerDialogue(tsundereDialogues.percentage75())
     }
   }
 
@@ -348,28 +323,44 @@ export function TransferForm({
           />
         </div>
 
-        {/* Input Amount & Label Max Balance */}
-        <div className="space-y-2">
-          <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex justify-between items-center">
-            <span>Amount ({balance?.symbol || "ETH"})</span>
-            
-            {/* Teks saldo ini sekarang bisa diklik (cursor-pointer & hover effect) */}
-            <span 
-              className="font-mono lowercase text-primary cursor-pointer hover:underline hover:text-accent transition-colors px-2 py-1 -mr-2 rounded-md hover:bg-muted"
-              onClick={handleMaxBalance}
-              title="Click to use Max Balance"
-            >
-              {formattedBalance.substring(0, 8)} {balance?.symbol}
+        {/* Input Amount Section */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Amount
+            </label>
+            <span className="text-xs text-muted-foreground">
+              Saldo: <span className="font-mono text-foreground">{formattedBalance.substring(0, 8)} {balance?.symbol}</span>
             </span>
-          </label>
-          <Input
-            type="number"
-            placeholder="0.01"
-            value={amount}
-            onChange={(e) => handleAmountChange(e.target.value)}
-            onFocus={handleAmountFocus}
-            className="font-mono h-11"
-          />
+          </div>
+
+          <div className="relative">
+            <Input
+              type="number"
+              placeholder="0.01"
+              value={amount}
+              onChange={(e) => handleAmountChange(e.target.value)}
+              onFocus={handleAmountFocus}
+              className="font-mono h-11 pr-16"
+            />
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground pointer-events-none">
+              {balance?.symbol || "ETH"}
+            </div>
+          </div>
+
+          {/* Quick Percentage Chips */}
+          <div className="flex gap-2">
+            {[25, 50, 75, 100].map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => handlePercentageClick(pct)}
+                className="flex-1 rounded-md border bg-muted/30 py-1.5 text-[11px] font-medium text-muted-foreground transition-all hover:border-primary/50 hover:bg-primary/10 hover:text-primary active:scale-95"
+              >
+                {pct === 100 ? "MAX" : `${pct}%`}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Buttons */}
@@ -377,7 +368,7 @@ export function TransferForm({
           <Button
             className="h-11 w-full font-semibold"
             onClick={handleSend}
-            disabled={isConfirming || isSwitching || isEnsResolving} // Tambahkan isEnsResolving
+            disabled={isConfirming || isSwitching || isEnsResolving}
           >
             {isEnsResolving
               ? "Resolving ENS..." 
@@ -394,8 +385,7 @@ export function TransferForm({
             onClick={() => disconnectWallet()}
             onMouseEnter={handleDisconnectHover}
             onMouseLeave={() => {
-              setEmotion("Neutral")
-              setDialogue("Hmph, baguslah kalau batal.")
+              onTriggerDialogue(tsundereDialogues.disconnectCancel())
             }}
           >
             Disconnect
